@@ -106,7 +106,7 @@ When the schema changes:
 
 - regenerate and check generated types
 - check application types
-- check API consumers in all three repos
+- check API consumers in every repo that uses it
 - check the migration is forward-only and safe on existing data
 - check nullable vs non-nullable changes
 - check default values

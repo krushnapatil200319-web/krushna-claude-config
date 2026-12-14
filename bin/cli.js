@@ -8,14 +8,27 @@ const { execFileSync } = require("child_process");
 const TEMPLATE = path.join(__dirname, "..", "template");
 const MEMORY_OWNER = "memory";
 const EXCLUDE_LINES = [".claude/", "CLAUDE.md"];
-const USAGE = "Usage: npx krushna-claude-config [--force]\n       npx krushna-claude-config uninstall";
+const USAGE = [
+  "Usage: npx krushna-claude-config [global | workspace] [--force]",
+  "       npx krushna-claude-config uninstall [global | workspace]",
+  "",
+  "  (nothing)   set up the project in this folder",
+  "  global      set up once for every project on this computer (~/.claude)",
+  "  workspace   set up a folder that holds several repos: CLAUDE.md, STATUS.md, docs/",
+].join("\n");
 
 const args = process.argv.slice(2);
+if (args.includes("--help") || args.includes("-h")) {
+  console.log(USAGE);
+  process.exit(0);
+}
 const command = args.includes("uninstall") ? "uninstall" : "install";
 const force = args.includes("--force");
-const unknown = args.filter((a) => a !== "uninstall" && a !== "--force");
-if (unknown.length || (command === "uninstall" && force)) {
-  console.error("Unknown option: " + (unknown.join(" ") || "--force") + "\n" + USAGE);
+const targets = args.filter((a) => a === "global" || a === "workspace");
+const target = targets[0] || "project";
+const unknown = args.filter((a) => !["uninstall", "--force", "global", "workspace"].includes(a));
+if (unknown.length || targets.length > 1 || (command === "uninstall" && force)) {
+  console.error("Unknown option: " + (unknown.join(" ") || (targets.length > 1 ? targets.join(" ") : "--force")) + "\n" + USAGE);
   process.exit(1);
 }
 
@@ -59,18 +72,39 @@ function findRoots() {
   return { projectRoot, memoryRoot, exclude: path.resolve(cwd, exclude) };
 }
 
-const { projectRoot, memoryRoot, exclude } = findRoots();
+function insideGitRepo(dir) {
+  while (!fs.existsSync(path.join(dir, ".git"))) {
+    if (dir === path.dirname(dir)) return false;
+    dir = path.dirname(dir);
+  }
+  return true;
+}
+
+const claudeHome = path.join(home, ".claude");
+const globalManifest = path.join(claudeHome, "krushna-claude-config.json");
+const { projectRoot, memoryRoot, exclude } =
+  target === "global"
+    ? { projectRoot: claudeHome, memoryRoot: claudeHome, exclude: null }
+    : target === "workspace"
+      ? { projectRoot: cwd, memoryRoot: cwd, exclude: null }
+      : findRoots();
+if (target === "workspace" && command === "install" && insideGitRepo(cwd)) {
+  console.error("This folder is inside a git repo, so your notes could be pushed. Run this in the folder that holds your repos.");
+  process.exit(1);
+}
 if (samePath(projectRoot, home) || samePath(projectRoot, path.parse(projectRoot).root)) {
   console.error("Refusing to run in your home or root folder. cd into a project first.");
   process.exit(1);
 }
 
 // Claude Code's folder for this project: every non-alphanumeric character becomes "-"
-const projectDir = path.join(home, ".claude", "projects", memoryRoot.replace(/[^a-zA-Z0-9]/g, "-"));
+const projectDir = target === "global" ? claudeHome : path.join(claudeHome, "projects", memoryRoot.replace(/[^a-zA-Z0-9]/g, "-"));
 const memoryDest = path.join(projectDir, "memory");
-const manifestPath = path.join(projectDir, "krushna-claude-config.json");
+const manifestPath =
+  target === "global" ? globalManifest : path.join(projectDir, target === "workspace" ? "krushna-claude-workspace.json" : "krushna-claude-config.json");
 
-const sha256 = (file) => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+const hashOf = (content) => crypto.createHash("sha256").update(content).digest("hex");
+const sha256 = (file) => hashOf(fs.readFileSync(file));
 
 function readManifest() {
   if (!fs.existsSync(manifestPath)) return { files: {}, excludeAdded: [] };
@@ -91,17 +125,40 @@ function listFiles(dir) {
   });
 }
 
-// Template file -> where it goes, and which checkout owns it (memory is shared by all checkouts)
+// What to write, where it goes, and which checkout owns it (memory is shared by all checkouts)
 function plan() {
   const projectTemplate = path.join(TEMPLATE, "project");
   const memoryTemplate = path.join(TEMPLATE, "memory");
+  const read = (...parts) => fs.readFileSync(path.join(...parts));
+
+  if (target === "workspace") {
+    const workspaceTemplate = path.join(TEMPLATE, "workspace");
+    return listFiles(workspaceTemplate).map((from) => ({
+      content: read(from),
+      to: path.join(projectRoot, path.relative(workspaceTemplate, from)),
+      owner: projectRoot,
+    }));
+  }
+
+  if (target === "global") {
+    const rules = read(projectTemplate, "CLAUDE.md") + "\n---\n\n" + read(memoryTemplate, "MEMORY.md");
+    const dotClaude = path.join(projectTemplate, "dot-claude");
+    const toHome = listFiles(dotClaude).map((from) => ({
+      // Commands run from any repo, so they must point at the checklists in the home folder
+      content: Buffer.from(read(from).toString("utf8").replace(/`\.claude\/review\//g, "`~/.claude/review/")),
+      to: path.join(projectRoot, path.relative(dotClaude, from)),
+      owner: projectRoot,
+    }));
+    return [{ content: Buffer.from(rules), to: path.join(projectRoot, "CLAUDE.md"), owner: projectRoot }, ...toHome];
+  }
+
   const toProject = listFiles(projectTemplate).map((from) => {
     const rel = path.relative(projectTemplate, from).split(path.sep);
     if (rel[0] === "dot-claude") rel[0] = ".claude";
-    return { from, to: path.join(projectRoot, ...rel), owner: projectRoot };
+    return { content: read(from), to: path.join(projectRoot, ...rel), owner: projectRoot };
   });
   const toMemory = listFiles(memoryTemplate).map((from) => ({
-    from,
+    content: read(from),
     to: path.join(memoryDest, path.relative(memoryTemplate, from)),
     owner: MEMORY_OWNER,
   }));
@@ -114,12 +171,15 @@ function install() {
   const kept = [];
 
   console.log("Setting up: " + projectRoot);
-  if (!samePath(cwd, projectRoot)) console.log("(you ran this from a subfolder; installing at the repo root)");
-  for (const { from, to, owner } of plan()) {
+  if (target === "project" && fs.existsSync(globalManifest)) {
+    console.log("Note: the rules are already installed for every project (global). Installing them here too loads them twice.");
+  }
+  if (target === "project" && !samePath(cwd, projectRoot)) console.log("(you ran this from a subfolder; installing at the repo root)");
+  for (const { content, to, owner } of plan()) {
     const entry = manifest.files[to];
     const exists = fs.existsSync(to);
     const ours = exists && entry && sha256(to) === entry.hash;
-    const same = exists && sha256(to) === sha256(from);
+    const same = exists && sha256(to) === hashOf(content);
 
     if (exists && same) {
       console.log("  = up to date: " + to);
@@ -139,7 +199,7 @@ function install() {
       console.log("  ! backed up: " + bak);
     }
     fs.mkdirSync(path.dirname(to), { recursive: true });
-    fs.copyFileSync(from, to);
+    fs.writeFileSync(to, content);
     manifest.files[to] = { hash: sha256(to), backup, owner };
     writeManifest(manifest);
     console.log("  + " + to);
@@ -158,11 +218,16 @@ function install() {
     console.log("\nHidden from git via " + exclude + " (files git already tracks stay tracked).");
   } else {
     writeManifest(manifest);
-    console.log("\nNot a git repo: .claude/ and CLAUDE.md were NOT hidden from git.");
+    if (target === "project") console.log("\nNot a git repo: .claude/ and CLAUDE.md were NOT hidden from git.");
   }
 
   if (kept.length) console.log("\n" + kept.length + " existing file(s) left as they were. Re-run with --force to replace them (originals are backed up).");
-  console.log("\nDone. Start Claude Code here with: claude\nRemove later with: npx krushna-claude-config uninstall");
+  const next = {
+    project: "Start Claude Code here with: claude",
+    global: "Every project on this computer now uses these rules.",
+    workspace: "Fill in CLAUDE.md, then start Claude Code from this folder so all the repos share one memory.",
+  }[target];
+  console.log("\nDone. " + next + "\nRemove later with: npx krushna-claude-config uninstall" + (target === "project" ? "" : " " + target));
 }
 
 function removeEmptyDirs(dir, stopAt) {

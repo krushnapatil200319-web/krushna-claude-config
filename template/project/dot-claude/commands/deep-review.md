@@ -53,8 +53,9 @@ migrations, storage.
 
 ## Phase 7 — Framework specifics
 
-Use `.claude/review/nextjs.md` if it exists in this repo (Next.js apps), otherwise
-`.claude/review/edge-functions.md` (backend).
+Next.js repo: use `.claude/review/nextjs.md`. Supabase backend repo: use
+`.claude/review/edge-functions.md`. Anything else (e.g. Expo / React Native): use that
+repo's own `AGENTS.md` / `CLAUDE.md` rules.
 
 ## Phase 8 — Company rules
 

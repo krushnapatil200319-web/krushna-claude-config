@@ -22,13 +22,38 @@ To remove everything it added:
 npx krushna-claude-config uninstall
 ```
 
+## Which setup do I need?
+
+| You want | Run | Where |
+|---|---|---|
+| The rules in one project | `npx krushna-claude-config` | in that project |
+| The rules in **every** project on this computer | `npx krushna-claude-config global` | anywhere |
+| Notes for a folder that holds **several repos** | `npx krushna-claude-config workspace` | in that parent folder |
+
+Working across many repos? Run `global` once, then `workspace` in each project folder. Don't also install in each repo, or the rules load twice.
+
+### What `workspace` gives you
+
+```
+my-project/
+  CLAUDE.md     <- facts about the project and its repos (fill this in)
+  STATUS.md     <- where the work stands now: max 30 lines, rewritten, never added to
+  docs/         <- longer notes, opened only when needed
+  repo-a/       <- nothing added
+  repo-b/       <- nothing added
+```
+
+Start Claude Code from `my-project/`, so all the repos share one memory. Before you stop, say "update status". The next session reads `STATUS.md` and carries on.
+
+These files sit outside every repo, so they can't be pushed by accident. The command refuses to run inside a git repo.
+
 ## What gets installed
 
 | What | Where | What it does |
 |---|---|---|
 | `CLAUDE.md` | your project root | Engineering rules: contract first, attack the plan, three outcomes per external call, no silent data loss, prove it by running it, a load/concurrency/partial-failure review, security floor |
 | `.claude/commands/deep-review.md` | your project | `/deep-review` slash command: a full pre-PR review in phases |
-| `.claude/review/*.md` | your project | Checklists: security (auth, IDOR, privilege escalation, secrets), Supabase (RLS, tenant isolation, service role), edge functions, edge cases, common rules, team rules |
+| `.claude/review/*.md` | your project | Checklists: security (auth, IDOR, privilege escalation, secrets), Supabase (RLS, tenant isolation, service role), Next.js, edge functions, edge cases, common rules, team rules |
 | `.claude/skills/code-review` | your project | A deep code-review and audit skill with worked examples of real bugs |
 | `.claude/skills/frontend` | your project | React / Next.js / TypeScript conventions: match the codebase you're in |
 | `MEMORY.md` | `~/.claude/projects/<your-project>/memory/` | Working preferences and lessons Claude loads every session: reply format, git rules, Supabase and Next.js pitfalls |
@@ -40,15 +65,17 @@ npx krushna-claude-config uninstall
 - **Stays out of git.** `.claude/` and `CLAUDE.md` go into `.git/info/exclude` (local only; your `.gitignore` is untouched). Files git already tracks stay tracked.
 - **Re-running is safe.** Unchanged files are left alone, and files from an older version are updated.
 - **Works from subfolders and worktrees.** Installs at the repo root. All worktrees of a repo share one memory, just like Claude Code does.
-- **Refuses to run in your home folder**, so your global `~/.claude` is never touched.
+- **Your global `~/.claude` is only touched by the `global` command.** The other commands refuse to run in your home folder. If you already have a `~/.claude/CLAUDE.md`, it is kept unless you pass `--force`.
 
 ## Options
 
 | Command | Does |
 |---|---|
 | `npx krushna-claude-config` | Install; skip files that already exist |
-| `npx krushna-claude-config --force` | Install; replace existing files (originals backed up) |
-| `npx krushna-claude-config uninstall` | Remove what was installed; restore backups |
+| `npx krushna-claude-config global` | Install once for every project, in `~/.claude` |
+| `npx krushna-claude-config workspace` | Add `CLAUDE.md`, `STATUS.md` and `docs/` to a folder that holds several repos |
+| `... --force` | Replace existing files (originals backed up). Works with all three |
+| `npx krushna-claude-config uninstall` | Remove what was installed; restore backups. Add `global` or `workspace` to remove those |
 
 ## Where is the memory file?
 
